@@ -79,6 +79,9 @@ class NasSm
     void receiveReleaseReject(const nas::PduSessionReleaseReject &msg);
     void receiveReleaseCommand(const nas::PduSessionReleaseCommand &msg);
 
+  private: /* Session Modification (patch: network-requested, TS 24.501 6.3.2) */
+    void receiveModificationCommand(const nas::PduSessionModificationCommand &msg);
+
   private: /* Timer */
     std::unique_ptr<UeTimer> newTransactionTimer(int code);
     void onTimerExpire(UeTimer &timer);

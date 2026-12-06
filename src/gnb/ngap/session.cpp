@@ -19,6 +19,18 @@
 #include <asn/ngap/ASN_NGAP_AssociatedQosFlowList.h>
 #include <asn/ngap/ASN_NGAP_GTPTunnel.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceFailedToSetupItemSURes.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceFailedToModifyItemModRes.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyItemModReq.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyItemModRes.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyRequest.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyRequestTransfer.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyResponse.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyResponseTransfer.h>
+#include <asn/ngap/ASN_NGAP_PDUSessionResourceModifyUnsuccessfulTransfer.h>
+#include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyRequestItem.h>
+#include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyRequestList.h>
+#include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyResponseItem.h>
+#include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyResponseList.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseCommand.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseResponse.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseResponseTransfer.h>
@@ -311,6 +323,129 @@ void NgapTask::receiveSessionResourceReleaseCommand(int amfId, ASN_NGAP_PDUSessi
     sendNgapUeAssociated(ue->ctxId, respPdu);
 
     m_logger->info("PDU session resource(s) released for UE[%d] count[%d]", ue->ctxId, static_cast<int>(psIds.size()));
+}
+
+// Patch (core5gaBssOss/UERANSIM, voice phase 2): PDU SESSION RESOURCE MODIFY REQUEST, TS 38.413 8.2.3.
+// The simulated radio has no admission control, so every QoS flow in the QoS Flow Add or Modify
+// Request List is accepted and reported back in the QoS Flow Add or Modify Response List. The DL
+// tunnel does not change, so the response transfer leaves the optional DL TNL information out.
+// Simplification: the accepted QFIs are not passed to the GTP task, so downlink G-PDUs keep the
+// QFI the session was set up with; the UPF still classifies by SDF filter.
+void NgapTask::receiveSessionResourceModifyRequest(int amfId, ASN_NGAP_PDUSessionResourceModifyRequest *msg)
+{
+    std::vector<ASN_NGAP_PDUSessionResourceModifyItemModRes *> successList;
+    std::vector<ASN_NGAP_PDUSessionResourceFailedToModifyItemModRes *> failedList;
+
+    auto *ue = findUeByNgapIdPair(amfId, ngap_utils::FindNgapIdPair(msg));
+    if (ue == nullptr)
+        return;
+
+    auto addFailure = [&failedList](long psi, NgapCause cause) {
+        auto *tr = asn::New<ASN_NGAP_PDUSessionResourceModifyUnsuccessfulTransfer>();
+        ngap_utils::ToCauseAsn_Ref(cause, tr->cause);
+
+        OctetString encodedTr = ngap_encode::EncodeS(asn_DEF_ASN_NGAP_PDUSessionResourceModifyUnsuccessfulTransfer, tr);
+        if (encodedTr.length() == 0)
+            throw std::runtime_error("PDUSessionResourceModifyUnsuccessfulTransfer encoding failed");
+        asn::Free(asn_DEF_ASN_NGAP_PDUSessionResourceModifyUnsuccessfulTransfer, tr);
+
+        auto *res = asn::New<ASN_NGAP_PDUSessionResourceFailedToModifyItemModRes>();
+        res->pDUSessionID = psi;
+        asn::SetOctetString(res->pDUSessionResourceModifyUnsuccessfulTransfer, encodedTr);
+        failedList.push_back(res);
+    };
+
+    auto *ieList = asn::ngap::GetProtocolIe(msg, ASN_NGAP_ProtocolIE_ID_id_PDUSessionResourceModifyListModReq);
+    if (ieList)
+    {
+        auto &list = ieList->PDUSessionResourceModifyListModReq.list;
+        for (int i = 0; i < list.count; i++)
+        {
+            auto &item = list.array[i];
+            int psi = static_cast<int>(item->pDUSessionID);
+
+            if (ue->pduSessions.count(psi) == 0)
+            {
+                m_logger->err("PDU session resource modify request for unknown PSI[%d] of UE[%d]", psi, ue->ctxId);
+                addFailure(item->pDUSessionID, NgapCause::RadioNetwork_unknown_PDU_session_ID);
+                continue;
+            }
+
+            auto *transfer = ngap_encode::Decode<ASN_NGAP_PDUSessionResourceModifyRequestTransfer>(
+                asn_DEF_ASN_NGAP_PDUSessionResourceModifyRequestTransfer, item->pDUSessionResourceModifyRequestTransfer);
+            if (transfer == nullptr)
+            {
+                m_logger->err("Unable to decode a PDU session resource modify request transfer for PSI[%d]", psi);
+                addFailure(item->pDUSessionID, NgapCause::Protocol_transfer_syntax_error);
+                continue;
+            }
+
+            auto *tr = asn::New<ASN_NGAP_PDUSessionResourceModifyResponseTransfer>();
+            int acceptedFlows = 0;
+
+            auto *ie = asn::ngap::GetProtocolIe(transfer, ASN_NGAP_ProtocolIE_ID_id_QosFlowAddOrModifyRequestList);
+            if (ie)
+            {
+                auto &flows = ie->QosFlowAddOrModifyRequestList.list;
+                if (flows.count > 0)
+                    tr->qosFlowAddOrModifyResponseList = asn::New<ASN_NGAP_QosFlowAddOrModifyResponseList>();
+                for (int iQos = 0; iQos < flows.count; iQos++)
+                {
+                    auto *accepted = asn::New<ASN_NGAP_QosFlowAddOrModifyResponseItem>();
+                    accepted->qosFlowIdentifier = flows.array[iQos]->qosFlowIdentifier;
+                    asn::SequenceAdd(*tr->qosFlowAddOrModifyResponseList, accepted);
+                    acceptedFlows++;
+                }
+            }
+
+            OctetString encodedTr = ngap_encode::EncodeS(asn_DEF_ASN_NGAP_PDUSessionResourceModifyResponseTransfer, tr);
+            if (encodedTr.length() == 0)
+                throw std::runtime_error("PDUSessionResourceModifyResponseTransfer encoding failed");
+            asn::Free(asn_DEF_ASN_NGAP_PDUSessionResourceModifyResponseTransfer, tr);
+            asn::Free(asn_DEF_ASN_NGAP_PDUSessionResourceModifyRequestTransfer, transfer);
+
+            // TS 38.413 8.2.3.2: the NAS-PDU goes to the UE only if at least one request for the PDU
+            // session succeeded, i.e. the session is in the response's Modify List; here it always is.
+            if (item->nAS_PDU)
+                deliverDownlinkNas(ue->ctxId, asn::GetOctetString(*item->nAS_PDU));
+
+            auto *res = asn::New<ASN_NGAP_PDUSessionResourceModifyItemModRes>();
+            res->pDUSessionID = item->pDUSessionID;
+            asn::SetOctetString(res->pDUSessionResourceModifyResponseTransfer, encodedTr);
+            successList.push_back(res);
+
+            m_logger->info("PDU session resource modified for UE[%d] PSI[%d], QoS flows added or modified[%d]",
+                           ue->ctxId, psi, acceptedFlows);
+        }
+    }
+
+    std::vector<ASN_NGAP_PDUSessionResourceModifyResponseIEs *> responseIes;
+
+    if (!successList.empty())
+    {
+        auto *ie = asn::New<ASN_NGAP_PDUSessionResourceModifyResponseIEs>();
+        ie->id = ASN_NGAP_ProtocolIE_ID_id_PDUSessionResourceModifyListModRes;
+        ie->criticality = ASN_NGAP_Criticality_ignore;
+        ie->value.present = ASN_NGAP_PDUSessionResourceModifyResponseIEs__value_PR_PDUSessionResourceModifyListModRes;
+        for (auto &item : successList)
+            asn::SequenceAdd(ie->value.choice.PDUSessionResourceModifyListModRes, item);
+        responseIes.push_back(ie);
+    }
+
+    if (!failedList.empty())
+    {
+        auto *ie = asn::New<ASN_NGAP_PDUSessionResourceModifyResponseIEs>();
+        ie->id = ASN_NGAP_ProtocolIE_ID_id_PDUSessionResourceFailedToModifyListModRes;
+        ie->criticality = ASN_NGAP_Criticality_ignore;
+        ie->value.present =
+            ASN_NGAP_PDUSessionResourceModifyResponseIEs__value_PR_PDUSessionResourceFailedToModifyListModRes;
+        for (auto &item : failedList)
+            asn::SequenceAdd(ie->value.choice.PDUSessionResourceFailedToModifyListModRes, item);
+        responseIes.push_back(ie);
+    }
+
+    auto *respPdu = asn::ngap::NewMessagePdu<ASN_NGAP_PDUSessionResourceModifyResponse>(responseIes);
+    sendNgapUeAssociated(ue->ctxId, respPdu);
 }
 
 } // namespace nr::gnb
