@@ -207,7 +207,7 @@ void NasSm::receiveModificationCommand(const nas::PduSessionModificationCommand 
         sendSmMessage(psi, reject);
     };
 
-    /* TS 24.501 7.3.2 (abnormal cases): a PSI in PDU SESSION INACTIVE is answered with 5GSM STATUS #43 */
+    /* TS 24.501 6.3.2.6 (abnormal cases in the UE): a PSI in PDU SESSION INACTIVE gets 5GSM STATUS #43 */
     if (psi < PduSession::MIN_ID || psi > PduSession::MAX_ID || m_pduSessions[psi] == nullptr ||
         m_pduSessions[psi]->psState != EPsState::ACTIVE)
     {
