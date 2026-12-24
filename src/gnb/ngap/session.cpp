@@ -33,6 +33,8 @@
 #include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyRequestList.h>
 #include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyResponseItem.h>
 #include <asn/ngap/ASN_NGAP_QosFlowAddOrModifyResponseList.h>
+#include <asn/ngap/ASN_NGAP_UL-NGU-UP-TNLModifyItem.h>
+#include <asn/ngap/ASN_NGAP_UL-NGU-UP-TNLModifyList.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseCommand.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseResponse.h>
 #include <asn/ngap/ASN_NGAP_PDUSessionResourceReleaseResponseTransfer.h>
@@ -506,6 +508,8 @@ static void addFlow(NgapSession &session, const ASN_NGAP_QosFlowAddOrModifyReque
 // The simulated radio has no admission control, so every QoS flow in the QoS Flow Add or Modify
 // Request List is accepted and reported back in the QoS Flow Add or Modify Response List. The DL
 // tunnel does not change, so the response transfer leaves the optional DL TNL information out.
+// A new uplink tunnel (UL NG-U UP TNL Modify List: the core changes the UPF of the session, TS 23.502
+// 4.3.5.4) is used from now on and named in the response (9.3.4.4).
 // Simplification: the accepted QFIs are not passed to the GTP task, so downlink G-PDUs keep the
 // QFI the session was set up with; the UPF still classifies by SDF filter.
 void NgapTask::receiveSessionResourceModifyRequest(int amfId, ASN_NGAP_PDUSessionResourceModifyRequest *msg)
@@ -573,6 +577,27 @@ void NgapTask::receiveSessionResourceModifyRequest(int amfId, ASN_NGAP_PDUSessio
                     asn::SequenceAdd(*tr->qosFlowAddOrModifyResponseList, accepted);
                     acceptedFlows++;
                     addFlow(ue->sessions[psi], *flows.array[iQos]);
+                }
+            }
+
+            ie = asn::ngap::GetProtocolIe(transfer, ASN_NGAP_ProtocolIE_ID_id_UL_NGU_UP_TNLModifyList);
+            if (ie && ie->UL_NGU_UP_TNLModifyList.list.count > 0)
+            {
+                auto &uplink = ie->UL_NGU_UP_TNLModifyList.list.array[0]->uL_NGU_UP_TNLInformation;
+                if (uplink.present == ASN_NGAP_UPTransportLayerInformation_PR_gTPTunnel)
+                {
+                    GtpTunnel tunnel{};
+                    tunnel.teid = (uint32_t)asn::GetOctet4(uplink.choice.gTPTunnel->gTP_TEID);
+                    tunnel.address = asn::GetOctetString(uplink.choice.gTPTunnel->transportLayerAddress);
+                    tr->uL_NGU_UP_TNLInformation = asn::New<ASN_NGAP_UPTransportLayerInformation>();
+                    asn::DeepCopy(asn_DEF_ASN_NGAP_UPTransportLayerInformation, uplink, tr->uL_NGU_UP_TNLInformation);
+                    m_logger->info("New uplink tunnel for UE[%d] PSI[%d], TEID[%u]", ue->ctxId, psi, tunnel.teid);
+                    ue->sessions[psi].upTunnel = GtpTunnel{tunnel.teid, tunnel.address.copy()};
+                    auto w = std::make_unique<NmGnbNgapToGtp>(NmGnbNgapToGtp::UPLINK_TUNNEL);
+                    w->ueId = ue->ctxId;
+                    w->psi = psi;
+                    w->tunnel = std::move(tunnel);
+                    m_base->gtpTask->push(std::move(w));
                 }
             }
 
