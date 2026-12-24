@@ -232,6 +232,17 @@ static const char *NextInterfaceName(const std::string &prefix)
     return nullptr;
 }
 
+// IPv6 (TS 23.501 5.8.2.2.3): the link-local address is made of the interface identifier from the SMF.
+// The kernel then asks for a Router Advertisement and forms the global address itself, with the same
+// interface identifier, because "addrgenmode none" leaves it no other.
+static void SetUpIpv6(const std::string &prefix, const std::string &tunName, const std::string &linkLocal)
+{
+    const std::string conf = "/proc/sys/net/ipv6/conf/" + tunName;
+    // Loose: read-only in many containers, where the defaults may be right already.
+    ExecLoose(prefix + "sh -c 'echo 0 > " + conf + "/disable_ipv6; echo 2 > " + conf + "/accept_ra' 2>&1");
+    ExecStrict(prefix + "ip -6 addr add " + linkLocal + "/64 dev " + tunName + " nodad");
+}
+
 static void TunSetIpAndUp(const char *ifName, const char *ipAddr, const char *netmask, int mtu)
 {
     ifreq ifr{};
@@ -533,8 +544,8 @@ int AllocateTun(const char *ifPrefix, char **allocatedName, const char *nsName, 
     return fd;
 }
 
-void ConfigureTun(const char *tunName, const char *ipAddr, const char *netmask, int mtu, const char *nsName,
-                  bool useNamespace, bool configureRoute)
+void ConfigureTun(const char *tunName, const char *ipAddr, const char *linkLocal, const char *netmask, int mtu,
+                  const char *nsName, bool useNamespace, bool configureRoute)
 {
     // acquire the configuration lock
     const std::lock_guard<std::mutex> lock(configMutex);
@@ -548,17 +559,31 @@ void ConfigureTun(const char *tunName, const char *ipAddr, const char *netmask, 
         if (prefixLength < 0)
             throw LibError("Invalid netmask.");
 
-        ExecStrict("ip netns exec " + namespaceName + " ip addr add " + std::string(ipAddr) + "/" +
-                   std::to_string(prefixLength) + " dev " + tunName);
+        const std::string inNamespace = "ip netns exec " + namespaceName + " ";
+        const bool hasIpv4 = *ipAddr != '\0', hasIpv6 = *linkLocal != '\0';
+        if (hasIpv4)
+            ExecStrict(inNamespace + "ip addr add " + std::string(ipAddr) + "/" + std::to_string(prefixLength) +
+                       " dev " + tunName);
+        if (hasIpv6)
+            ExecStrict(inNamespace + "ip link set " + tunName + " addrgenmode none");
         ExecStrict("ip netns exec " + namespaceName + " ip link set " + tunName + " mtu " + std::to_string(mtu));
         ExecStrict("ip netns exec " + namespaceName + " ip link set " + tunName + " up");
-        if (configureRoute)
+        if (hasIpv6)
+            SetUpIpv6(inNamespace, tunName, linkLocal);
+        if (configureRoute && hasIpv4)
             ExecStrict("ip netns exec " + namespaceName + " ip route replace default dev " + tunName);
         return;
     }
 
-    TunSetIpAndUp(tunName, ipAddr, netmask, mtu);
-    if (configureRoute)
+    if (*linkLocal != '\0')
+        ExecStrict("ip link set " + std::string(tunName) + " addrgenmode none");
+    if (*ipAddr != '\0')
+        TunSetIpAndUp(tunName, ipAddr, netmask, mtu);
+    else
+        ExecStrict("ip link set " + std::string(tunName) + " mtu " + std::to_string(mtu) + " up");
+    if (*linkLocal != '\0')
+        SetUpIpv6("", tunName, linkLocal);
+    if (configureRoute && *ipAddr != '\0')
     {
         std::string table_name = ROUTING_TABLE_PREFIX + std::string(tunName);
 

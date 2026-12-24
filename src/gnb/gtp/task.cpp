@@ -183,7 +183,7 @@ void GtpTask::handleUplinkData(int ueId, int psi, OctetString &&pdu)
     const uint8_t *data = pdu.data();
 
     // ignore non IPv4 packets
-    if ((data[0] >> 4 & 0xF) != 4)
+    if (const int version = data[0] >> 4 & 0xF; version != 4 && version != 6)
         return;
 
     uint64_t sessionInd = MakeSessionResInd(ueId, psi);

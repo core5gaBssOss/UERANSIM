@@ -54,7 +54,8 @@ void NasSm::sendEstablishmentRequest(const SessionConfig &config)
     }
 
     /* Control the received config */
-    if (config.type != nas::EPduSessionType::IPV4)
+    if (config.type != nas::EPduSessionType::IPV4 && config.type != nas::EPduSessionType::IPV6 &&
+        config.type != nas::EPduSessionType::IPV4V6)
     {
         m_logger->err("PDU session type [%s] is not supported", nas::utils::EnumToString(config.type));
         return;
@@ -115,7 +116,7 @@ void NasSm::sendEstablishmentRequest(const SessionConfig &config)
     req->pduSessionId = psi;
     req->integrityProtectionMaximumDataRate = MakeIntegrityMaxRate(m_base->config->integrityMaxRate);
     req->pduSessionType = nas::IEPduSessionType{};
-    req->pduSessionType->pduSessionType = nas::EPduSessionType::IPV4;
+    req->pduSessionType->pduSessionType = config.type;
     req->sscMode = nas::IESscMode{};
     req->sscMode->sscMode = nas::ESscMode::SSC_MODE_1;
     req->extendedProtocolConfigurationOptions = std::move(iePco);

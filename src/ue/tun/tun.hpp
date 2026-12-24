@@ -15,7 +15,7 @@ namespace nr::ue::tun
 
 int TunAllocate(const char *namePrefix, std::string &allocatedName, const std::string &nsName, bool useNamespace,
 				std::string &error);
-bool TunConfigure(const std::string &tunName, const std::string &ipAddress, const std::string &netmask, int mtu,
+bool TunConfigure(const std::string &tunName, const std::string &ipAddress, const std::string &linkLocal, const std::string &netmask, int mtu,
 				  const std::string &nsName, bool useNamespace, bool configureRouting, std::string &error);
 bool TunCleanup(const std::string &tunName, const std::string &nsName, bool useNamespace, std::string &error);
 

@@ -34,12 +34,12 @@ int TunAllocate(const char *namePrefix, std::string &allocatedName, const std::s
     return fd;
 }
 
-bool TunConfigure(const std::string &tunName, const std::string &ipAddress, const std::string &netmask, int mtu,
+bool TunConfigure(const std::string &tunName, const std::string &ipAddress, const std::string &linkLocal, const std::string &netmask, int mtu,
                   const std::string &nsName, bool useNamespace, bool configureRouting, std::string &error)
 {
     try
     {
-        tun::ConfigureTun(tunName.c_str(), ipAddress.c_str(), netmask.c_str(), mtu, nsName.c_str(), useNamespace,
+        tun::ConfigureTun(tunName.c_str(), ipAddress.c_str(), linkLocal.c_str(), netmask.c_str(), mtu, nsName.c_str(), useNamespace,
                           configureRouting);
     }
     catch (const LibError &e)

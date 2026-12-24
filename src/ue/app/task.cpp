@@ -190,8 +190,13 @@ void UeAppTask::setupTunInterface(const PduSession *pduSession)
         return;
     }
 
-    if (pduSession->pduAddress->sessionType != nas::EPduSessionType::IPV4 ||
-        pduSession->sessionType != nas::EPduSessionType::IPV4)
+    // The network may give one address family of the two asked for (TS 24.501 6.4.1.3), so the type
+    // is the one of the received address.
+    const auto type = pduSession->pduAddress->sessionType;
+    const int addressLength = pduSession->pduAddress->pduAddressInformation.length();
+    if (!((type == nas::EPduSessionType::IPV4 && addressLength == 4) ||
+          (type == nas::EPduSessionType::IPV6 && addressLength >= 8) ||
+          (type == nas::EPduSessionType::IPV4V6 && addressLength >= 12)))
     {
         m_logger->err("Connection could not setup. PDU session type is not supported.");
         return;
@@ -235,9 +240,18 @@ void UeAppTask::setupTunInterface(const PduSession *pduSession)
         return;
     }
 
-    std::string ipAddress = utils::OctetStringToIp(pduSession->pduAddress->pduAddressInformation);
+    // An SMF link-local address (TS 24.501 9.11.4.10 SI6LLA) may follow; the kernel learns it from the
+    // Router Advertisement.
+    const auto &info = pduSession->pduAddress->pduAddressInformation;
+    std::string ipAddress{}, linkLocal{};
+    if (type == nas::EPduSessionType::IPV4)
+        ipAddress = utils::OctetStringToIp(info);
+    else
+        linkLocal = utils::OctetStringToIp(info.subCopy(0, 8));
+    if (type == nas::EPduSessionType::IPV4V6)
+        ipAddress = utils::OctetStringToIp(info.subCopy(8, 4));
 
-    bool r = tun::TunConfigure(allocatedName, ipAddress, requestedNetmask, cons::TunMtu, nsName,
+    bool r = tun::TunConfigure(allocatedName, ipAddress, linkLocal, requestedNetmask, cons::TunMtu, nsName,
                                m_base->config->useNamespace, m_base->config->configureRouting, error);
     if (!r || error.length() > 0)
     {
@@ -250,6 +264,11 @@ void UeAppTask::setupTunInterface(const PduSession *pduSession)
         }
         return;
     }
+
+    if (ipAddress.empty())
+        ipAddress = linkLocal;
+    else if (!linkLocal.empty())
+        ipAddress += ", " + linkLocal;
 
     auto *task = new TunTask(m_base, psi, fd, allocatedName, nsName, m_base->config->useNamespace);
     m_tunTasks[psi] = task;
