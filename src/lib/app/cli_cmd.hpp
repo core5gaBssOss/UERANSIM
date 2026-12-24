@@ -29,13 +29,24 @@ struct GnbCliCommand
         UE_LIST,
         UE_COUNT,
         UE_RELEASE_REQ,
+        HANDOVER,
+        HANDOVER_CANCEL,
     } present;
 
     // AMF_INFO
     int amfId{};
 
     // UE_RELEASE_REQ
+    // HANDOVER
+    // HANDOVER_CANCEL
     int ueId{};
+
+    // HANDOVER
+    int64_t targetNci{};
+    std::optional<std::string> xnAddress{};
+    bool directPath{};
+    bool noForwarding{};
+    bool prepareOnly{};
 
     explicit GnbCliCommand(PR present) : present(present)
     {

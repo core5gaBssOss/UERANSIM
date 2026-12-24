@@ -38,6 +38,10 @@ namespace nr::gnb
 
 class NgapTask;
 
+// Patch (core5gaBssOss/UERANSIM, handover): the target's HandoverCommand (TS 38.331 11.2.2), with an
+// RRCReconfiguration that sends the UE to the cell `nci`.
+OctetString EncodeHandoverCommand(int64_t nci, int ueId);
+
 class GnbRrcTask : public NtsTask
 {
   private:
@@ -72,7 +76,10 @@ class GnbRrcTask : public NtsTask
     void handleUplinkRrc(int ueId, rrc::RrcChannel channel, const OctetString &rrcPdu);
     void handleDownlinkNasDelivery(int ueId, const OctetString &nasPdu);
     void deliverUplinkNas(int ueId, OctetString &&nasPdu);
-    void releaseConnection(int ueId);
+    void releaseConnection(int ueId, bool ueIsAway);
+    void handleHandoverExpect(int ueId);
+    void handleHandoverCommand(int ueId, const OctetString &container);
+    void receiveReconfigurationComplete(int ueId);
     void handleRadioLinkFailure(int ueId);
     void handlePaging(const asn::Unique<ASN_NGAP_FiveG_S_TMSI> &tmsi,
                       const asn::Unique<ASN_NGAP_TAIListForPaging> &taiList);

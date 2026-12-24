@@ -395,6 +395,16 @@ std::optional<NgapCause> NgapTask::setupPduSessionResource(NgapUeContext *ue, Pd
     resource->downTunnel.address = utils::IpToOctetString(gtpIp);
     resource->downTunnel.teid = ++m_downlinkTeidCounter;
 
+    auto &session = ue->sessions[resource->psi];
+    session.type = resource->sessionType;
+    session.ambr = resource->sessionAmbr;
+    session.upTunnel = GtpTunnel{resource->upTunnel.teid, resource->upTunnel.address.copy()};
+    session.downTunnel = GtpTunnel{resource->downTunnel.teid, resource->downTunnel.address.copy()};
+    session.qosFlows = ngap_encode::EncodeS(asn_DEF_ASN_NGAP_QosFlowSetupRequestList, resource->qosFlows.get());
+    session.qfis.clear();
+    for (int i = 0; i < resource->qosFlows->list.count; i++)
+        session.qfis.push_back(static_cast<int>(resource->qosFlows->list.array[i]->qosFlowIdentifier));
+
     auto w = std::make_unique<NmGnbNgapToGtp>(NmGnbNgapToGtp::SESSION_CREATE);
     w->resource = resource;
     m_base->gtpTask->push(std::move(w));
@@ -444,6 +454,7 @@ void NgapTask::receiveSessionResourceReleaseCommand(int amfId, ASN_NGAP_PDUSessi
         m_base->gtpTask->push(std::move(w));
 
         ue->pduSessions.erase(psi);
+        ue->sessions.erase(psi);
     }
 
     for (auto &psi : psIds)
@@ -468,6 +479,27 @@ void NgapTask::receiveSessionResourceReleaseCommand(int amfId, ASN_NGAP_PDUSessi
     sendNgapUeAssociated(ue->ctxId, respPdu);
 
     m_logger->info("PDU session resource(s) released for UE[%d] count[%d]", ue->ctxId, static_cast<int>(psIds.size()));
+}
+
+// So that a handover offers the flow to the next gNB as well.
+static void addFlow(NgapSession &session, const ASN_NGAP_QosFlowAddOrModifyRequestItem &flow)
+{
+    const int qfi = static_cast<int>(flow.qosFlowIdentifier);
+    if (flow.qosFlowLevelQosParameters == nullptr ||
+        std::find(session.qfis.begin(), session.qfis.end(), qfi) != session.qfis.end())
+        return;
+    auto *list = ngap_encode::Decode<ASN_NGAP_QosFlowSetupRequestList>(
+        asn_DEF_ASN_NGAP_QosFlowSetupRequestList, session.qosFlows.data(), session.qosFlows.length());
+    if (list == nullptr)
+        return;
+    auto *item = asn::New<ASN_NGAP_QosFlowSetupRequestItem>();
+    item->qosFlowIdentifier = qfi;
+    asn::DeepCopy(asn_DEF_ASN_NGAP_QosFlowLevelQosParameters, *flow.qosFlowLevelQosParameters,
+                  &item->qosFlowLevelQosParameters);
+    asn::SequenceAdd(*list, item);
+    session.qosFlows = ngap_encode::EncodeS(asn_DEF_ASN_NGAP_QosFlowSetupRequestList, list);
+    session.qfis.push_back(qfi);
+    asn::Free(asn_DEF_ASN_NGAP_QosFlowSetupRequestList, list);
 }
 
 // Patch (core5gaBssOss/UERANSIM, voice phase 2): PDU SESSION RESOURCE MODIFY REQUEST, TS 38.413 8.2.3.
@@ -540,6 +572,7 @@ void NgapTask::receiveSessionResourceModifyRequest(int amfId, ASN_NGAP_PDUSessio
                     accepted->qosFlowIdentifier = flows.array[iQos]->qosFlowIdentifier;
                     asn::SequenceAdd(*tr->qosFlowAddOrModifyResponseList, accepted);
                     acceptedFlows++;
+                    addFlow(ue->sessions[psi], *flows.array[iQos]);
                 }
             }
 

@@ -45,7 +45,7 @@ namespace nr::gnb
 {
 
 RlsUdpTask::RlsUdpTask(TaskBase *base, uint64_t sti, Vector3 phyLocation)
-    : m_server{}, m_ctlTask{}, m_sti{sti}, m_phyLocation{phyLocation}, m_lastLoop{}, m_stiToUe{}, m_ueMap{}, m_newIdCounter{}
+    : m_base{base}, m_server{}, m_ctlTask{}, m_sti{sti}, m_phyLocation{phyLocation}, m_lastLoop{}, m_stiToUe{}, m_ueMap{}, m_newIdCounter{}
 {
     m_logger = base->logBase->makeUniqueLogger("rls-udp");
 
@@ -121,6 +121,7 @@ void RlsUdpTask::receiveRlsPdu(const InetAddress &addr, std::unique_ptr<rls::Rls
             int ueId = ++m_newIdCounter;
 
             m_stiToUe[msg->sti] = ueId;
+            m_base->ueIdentities.set(msg->sti, ueId);
             m_ueMap[ueId].sti = msg->sti;
             m_ueMap[ueId].address = addr;
             m_ueMap[ueId].lastSeen = utils::CurrentTimeMillis();
@@ -172,7 +173,10 @@ void RlsUdpTask::heartbeatCycle(int64_t time)
     }
 
     for (uint64_t sti : lostSti)
+    {
         m_stiToUe.erase(sti);
+        m_base->ueIdentities.erase(sti);
+    }
 
     for (int ueId : lostUeId)
         m_ueMap.erase(ueId);

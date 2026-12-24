@@ -8,6 +8,9 @@
 
 #pragma once
 
+#include "xn.hpp"
+#include <lib/app/cli_cmd.hpp>
+#include <lib/udp/server_task.hpp>
 #include <optional>
 #include <unordered_map>
 
@@ -35,6 +38,12 @@ extern "C"
     struct ASN_NGAP_PDUSessionResourceReleaseCommand;
     struct ASN_NGAP_PDUSessionResourceModifyRequest;
     struct ASN_NGAP_Paging;
+    struct ASN_NGAP_HandoverRequest;
+    struct ASN_NGAP_HandoverCommand;
+    struct ASN_NGAP_HandoverPreparationFailure;
+    struct ASN_NGAP_HandoverCancelAcknowledge;
+    struct ASN_NGAP_PathSwitchRequestAcknowledge;
+    struct ASN_NGAP_PathSwitchRequestFailure;
 }
 
 namespace nr::gnb
@@ -56,6 +65,7 @@ class NgapTask : public NtsTask
     int64_t m_ueNgapIdCounter;
     uint32_t m_downlinkTeidCounter;
     bool m_isInitialized;
+    udp::UdpServerTask *m_xnServer{};
 
     friend class GnbCmdHandler;
 
@@ -126,6 +136,25 @@ class NgapTask : public NtsTask
     /* Radio resource control */
     void handleRadioLinkFailure(int ueId);
     void receivePaging(int amfId, ASN_NGAP_Paging *msg);
+
+    /* Handover (patch, core5gaBssOss/UERANSIM). The two that the command line calls return an error or "". */
+    std::string startHandover(const app::GnbCliCommand &command);
+    std::string cancelHandover(int ueId);
+    void sendHandoverRequired(NgapUeContext &ue, int64_t targetNci, bool directPath);
+    void receiveHandoverRequest(int amfId, ASN_NGAP_HandoverRequest *msg);
+    void sendHandoverFailure(int amfId, int64_t amfUeNgapId, NgapCause cause);
+    void receiveHandoverCommand(int amfId, ASN_NGAP_HandoverCommand *msg);
+    void receiveHandoverPreparationFailure(int amfId, ASN_NGAP_HandoverPreparationFailure *msg);
+    void receiveHandoverCancelAcknowledge(int amfId, ASN_NGAP_HandoverCancelAcknowledge *msg);
+    void handleHandoverComplete(int ueId);
+    void sendPathSwitchRequest(NgapUeContext &ue);
+    void receivePathSwitchRequestAcknowledge(int amfId, ASN_NGAP_PathSwitchRequestAcknowledge *msg);
+    void receivePathSwitchRequestFailure(int amfId, ASN_NGAP_PathSwitchRequestFailure *msg);
+    void handleXnMessage(const udp::NwUdpServerReceive &packet);
+    void handleXnRequest(const xn::Message &msg, const InetAddress &source);
+    NgapUeContext *expectUe(int amfId, uint64_t sti, int64_t amfUeNgapId, const AggregateMaximumBitRate &ambr);
+    void sendUeAway(NgapUeContext &ue);
+    void forgetUe(int ueId);
 };
 
 } // namespace nr::gnb

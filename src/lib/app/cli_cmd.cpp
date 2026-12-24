@@ -141,6 +141,19 @@ static opt::OptionsDescription DescForPsEstablish(const std::string &subCommand,
     return res;
 }
 
+static opt::OptionsDescription DescForHandover(const std::string &subCommand, const CmdEntry &entry)
+{
+    auto res = opt::OptionsDescription{
+        {}, {}, entry.descriptionText, {}, subCommand, {entry.usageText}, {"1 0x000000020", "1 0x000000020 --xn 127.0.0.2"},
+        entry.helpIfEmpty, true};
+    res.items.emplace_back(std::nullopt, "xn", "Address of the target gNB: hand over without the AMF, then switch the path",
+                           "address");
+    res.items.emplace_back(std::nullopt, "direct", "Tell the core that this gNB reaches the target by itself", std::nullopt);
+    res.items.emplace_back(std::nullopt, "no-forwarding", "Do not send on what still comes for the UE", std::nullopt);
+    res.items.emplace_back(std::nullopt, "prepare-only", "Keep the UE when the target is ready", std::nullopt);
+    return res;
+}
+
 namespace app
 {
 
@@ -152,6 +165,8 @@ static OrderedMap<std::string, CmdEntry> g_gnbCmdEntries = {
     {"ue-list", {"List all UEs associated with the gNB", "", DefaultDesc, false}},
     {"ue-count", {"Print the total number of UEs connected the this gNB", "", DefaultDesc, false}},
     {"ue-release", {"Request a UE context release for the given UE", "<ue-id>", DefaultDesc, false}},
+    {"handover", {"Hand the given UE over to another cell", "<ue-id> <target-nci> [options]", DescForHandover, true}},
+    {"handover-cancel", {"Cancel a handover that is prepared", "<ue-id>", DefaultDesc, true}},
 };
 
 static OrderedMap<std::string, CmdEntry> g_ueCmdEntries = {
@@ -214,6 +229,34 @@ static std::unique_ptr<GnbCliCommand> GnbCliParseImpl(const std::string &subCmd,
         cmd->ueId = utils::ParseInt(options.getPositional(0));
         if (cmd->ueId <= 0)
             CMD_ERR("Invalid UE ID")
+        return cmd;
+    }
+    else if (subCmd == "handover" || subCmd == "handover-cancel")
+    {
+        const bool isCancel = subCmd == "handover-cancel";
+        auto cmd = std::make_unique<GnbCliCommand>(isCancel ? GnbCliCommand::HANDOVER_CANCEL : GnbCliCommand::HANDOVER);
+        if (options.positionalCount() != (isCancel ? 1 : 2))
+            CMD_ERR(isCancel ? "UE ID is expected" : "UE ID and target NCI are expected")
+        cmd->ueId = utils::ParseInt(options.getPositional(0));
+        if (cmd->ueId <= 0)
+            CMD_ERR("Invalid UE ID")
+        if (isCancel)
+            return cmd;
+        try
+        {
+            cmd->targetNci = std::stoll(options.getPositional(1), nullptr, 0);
+        }
+        catch (const std::exception &)
+        {
+            CMD_ERR("Invalid NCI")
+        }
+        if (cmd->targetNci <= 0 || cmd->targetNci > 0xFFFFFFFFFLL)
+            CMD_ERR("Invalid NCI")
+        if (options.hasFlag(std::nullopt, "xn"))
+            cmd->xnAddress = options.getOption(std::nullopt, "xn");
+        cmd->directPath = options.hasFlag(std::nullopt, "direct");
+        cmd->noForwarding = options.hasFlag(std::nullopt, "no-forwarding");
+        cmd->prepareOnly = options.hasFlag(std::nullopt, "prepare-only");
         return cmd;
     }
 

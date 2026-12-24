@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <thread>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 
@@ -35,6 +36,29 @@ class GtpTask : public NtsTask
     std::unordered_map<uint64_t, std::unique_ptr<PduSessionResource>> m_pduSessions;
     PduSessionTree m_sessionTree;
 
+    // Patch (core5gaBssOss/UERANSIM, handover). Source: downlink tunnels whose UE has left; packets go on
+    // to the target until the End Marker (TS 38.300 9.2.3.2.3) or `until`.
+    struct Left
+    {
+        std::optional<GtpTunnel> target;
+        int64_t until;
+        int forwarded;
+    };
+    std::unordered_map<uint32_t, Left> m_left;
+
+    // Target: packets are held until the UE is there; the forwarded ones go first, those of the new path
+    // wait for the End Marker, or for one second after the UE's arrival.
+    struct Arriving
+    {
+        bool ueIsHere;
+        bool forwardingEnded;
+        int64_t arrivedAt;
+        std::deque<OctetString> forwarded;
+        std::deque<OctetString> direct;
+    };
+    std::unordered_map<uint64_t, Arriving> m_arriving;
+    std::unordered_map<uint32_t, uint64_t> m_forwardingTeids;
+
     friend class GnbCmdHandler;
 
   public:
@@ -53,6 +77,13 @@ class GtpTask : public NtsTask
     void handleSessionRelease(int ueId, int psi);
     void handleUeContextDelete(int ueId);
     void handleUplinkData(int ueId, int psi, OctetString &&data);
+    void handleUeLeaves(int ueId, std::map<int, GtpTunnel> &&tunnels, OctetString &&container);
+    void handleUeArrived(int ueId);
+    bool handleHandoverPacket(uint32_t teid, uint8_t msgType, const udp::NwUdpServerReceive &msg, OctetString &payload);
+    void deliverDownlink(uint64_t sessionInd, OctetString &&pdu);
+    void releaseHeld(uint64_t sessionInd);
+    void removeSession(uint64_t sessionInd);
+    void sweepHandovers();
 
     void updateAmbrForUe(int ueId);
     void updateAmbrForSession(uint64_t pduSession);

@@ -8,7 +8,10 @@
 
 #pragma once
 
+#include <map>
+#include <mutex>
 #include <set>
+#include <unordered_map>
 
 #include <lib/app/monitor.hpp>
 #include <lib/asn/utils.hpp>
@@ -124,6 +127,44 @@ struct AggregateMaximumBitRate
     uint64_t ulAmbr{};
 };
 
+struct GtpTunnel
+{
+    uint32_t teid{};
+    OctetString address{};
+};
+
+// Patch (core5gaBssOss/UERANSIM, handover): what the NGAP task keeps of a PDU session, to offer it to
+// another gNB.
+struct NgapSession
+{
+    PduSessionType type = PduSessionType::UNSTRUCTURED;
+    AggregateMaximumBitRate ambr{};
+    GtpTunnel upTunnel{};
+    GtpTunnel downTunnel{};
+    OctetString qosFlows{}; // an encoded QosFlowSetupRequestList
+    std::vector<int> qfis{};
+};
+
+enum class EHandoverState
+{
+    NONE,
+    PREPARING, // source: the target has been asked
+    PREPARED,  // source: the target has answered, the UE is still here
+    LEFT,      // source: the UE has been sent to the target
+    ARRIVING   // target: the UE is expected
+};
+
+struct HandoverContext
+{
+    EHandoverState state = EHandoverState::NONE;
+    bool prepareOnly{};
+    bool forwarding{};
+    std::optional<InetAddress> xnPeer{};
+    int peerUeId{}; // the UE's ID at the other gNB, with Xn
+    OctetString container{};
+    std::map<int, GtpTunnel> tunnels{};
+};
+
 struct NgapUeContext
 {
     const int ctxId{};
@@ -135,6 +176,9 @@ struct NgapUeContext
     int downlinkStream{};
     AggregateMaximumBitRate ueAmbr{};
     std::set<int> pduSessions{};
+    std::map<int, NgapSession> sessions{};
+    OctetString securityCapabilities{}; // an encoded UESecurityCapabilities
+    HandoverContext handover{};
 
     explicit NgapUeContext(int ctxId) : ctxId(ctxId)
     {
@@ -244,12 +288,6 @@ enum class NgapCause
     Misc_unknown_PLMN,
 };
 
-struct GtpTunnel
-{
-    uint32_t teid{};
-    OctetString address{};
-};
-
 struct PduSessionResource
 {
     const int ueId;
@@ -261,6 +299,8 @@ struct PduSessionResource
     GtpTunnel upTunnel{};
     GtpTunnel downTunnel{};
     asn::Unique<ASN_NGAP_QosFlowSetupRequestList> qosFlows{};
+    bool awaitsUe{};           // the UE comes from another gNB and is not here yet
+    uint32_t forwardingTeid{}; // where that gNB sends on what it still gets for the UE, or 0
 
     PduSessionResource(const int ueId, const int psi) : ueId(ueId), psi(psi)
     {
@@ -349,8 +389,43 @@ struct GnbConfig
     }
 };
 
+// The UEs this gNB hears, by the identity of their radio link simulation. The source of a handover names
+// the UE to the target with it.
+class UeIdentities
+{
+    std::mutex m_mutex{};
+    std::unordered_map<uint64_t, int> m_ids{};
+
+  public:
+    void set(uint64_t sti, int ueId)
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_ids[sti] = ueId;
+    }
+    void erase(uint64_t sti)
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_ids.erase(sti);
+    }
+    std::optional<int> find(uint64_t sti)
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        auto it = m_ids.find(sti);
+        return it == m_ids.end() ? std::nullopt : std::optional<int>(it->second);
+    }
+    std::optional<uint64_t> stiOf(int ueId)
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        for (auto &item : m_ids)
+            if (item.second == ueId)
+                return item.first;
+        return std::nullopt;
+    }
+};
+
 struct TaskBase
 {
+    UeIdentities ueIdentities{};
     GnbConfig *config{};
     LogBase *logBase{};
     app::INodeListener *nodeListener{};

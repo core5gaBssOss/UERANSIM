@@ -155,8 +155,14 @@ void NgapTask::sendNgapUeAssociated(int ueId, ASN_NGAP_NGAP_PDU *pdu)
     {
         if (ue->amfUeNgapId > 0)
         {
+            // PATH SWITCH REQUEST has it as the Source AMF UE NGAP ID (TS 38.413 9.2.3.8).
+            const bool isPathSwitch =
+                pdu->present == ASN_NGAP_NGAP_PDU_PR_initiatingMessage &&
+                pdu->choice.initiatingMessage->procedureCode == ASN_NGAP_ProcedureCode_id_PathSwitchRequest;
             asn::ngap::AddProtocolIeIfUsable(
-                *pdu, asn_DEF_ASN_NGAP_AMF_UE_NGAP_ID, ASN_NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID,
+                *pdu, asn_DEF_ASN_NGAP_AMF_UE_NGAP_ID,
+                isPathSwitch ? ASN_NGAP_ProtocolIE_ID_id_SourceAMF_UE_NGAP_ID
+                             : ASN_NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID,
                 FindCriticalityOfUserIe(pdu, ASN_NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID), [ue](void *mem) {
                     auto &id = *reinterpret_cast<ASN_NGAP_AMF_UE_NGAP_ID_t *>(mem);
                     asn::SetSigned64(ue->amfUeNgapId, id);
@@ -330,6 +336,9 @@ void NgapTask::handleSctpMessage(int amfId, uint16_t stream, const UniqueBuffer 
         case ASN_NGAP_InitiatingMessage__value_PR_Paging:
             receivePaging(amf->ctxId, &value.choice.Paging);
             break;
+        case ASN_NGAP_InitiatingMessage__value_PR_HandoverRequest:
+            receiveHandoverRequest(amf->ctxId, &value.choice.HandoverRequest);
+            break;
         default:
             m_logger->err("Unhandled NGAP initiating-message received (%d)", value.present);
             break;
@@ -343,6 +352,15 @@ void NgapTask::handleSctpMessage(int amfId, uint16_t stream, const UniqueBuffer 
         case ASN_NGAP_SuccessfulOutcome__value_PR_NGSetupResponse:
             receiveNgSetupResponse(amf->ctxId, &value.choice.NGSetupResponse);
             break;
+        case ASN_NGAP_SuccessfulOutcome__value_PR_HandoverCommand:
+            receiveHandoverCommand(amf->ctxId, &value.choice.HandoverCommand);
+            break;
+        case ASN_NGAP_SuccessfulOutcome__value_PR_HandoverCancelAcknowledge:
+            receiveHandoverCancelAcknowledge(amf->ctxId, &value.choice.HandoverCancelAcknowledge);
+            break;
+        case ASN_NGAP_SuccessfulOutcome__value_PR_PathSwitchRequestAcknowledge:
+            receivePathSwitchRequestAcknowledge(amf->ctxId, &value.choice.PathSwitchRequestAcknowledge);
+            break;
         default:
             m_logger->err("Unhandled NGAP successful-outcome received (%d)", value.present);
             break;
@@ -355,6 +373,12 @@ void NgapTask::handleSctpMessage(int amfId, uint16_t stream, const UniqueBuffer 
         {
         case ASN_NGAP_UnsuccessfulOutcome__value_PR_NGSetupFailure:
             receiveNgSetupFailure(amf->ctxId, &value.choice.NGSetupFailure);
+            break;
+        case ASN_NGAP_UnsuccessfulOutcome__value_PR_HandoverPreparationFailure:
+            receiveHandoverPreparationFailure(amf->ctxId, &value.choice.HandoverPreparationFailure);
+            break;
+        case ASN_NGAP_UnsuccessfulOutcome__value_PR_PathSwitchRequestFailure:
+            receivePathSwitchRequestFailure(amf->ctxId, &value.choice.PathSwitchRequestFailure);
             break;
         default:
             m_logger->err("Unhandled NGAP unsuccessful-outcome received (%d)", value.present);
@@ -372,6 +396,11 @@ void NgapTask::handleSctpMessage(int amfId, uint16_t stream, const UniqueBuffer 
 bool NgapTask::handleSctpStreamId(int amfId, int stream, const ASN_NGAP_NGAP_PDU &pdu)
 {
     if (m_base->config->ignoreStreamIds)
+        return true;
+
+    // HANDOVER REQUEST opens the UE's signalling at this gNB: there is no RAN UE NGAP ID yet.
+    if (pdu.present == ASN_NGAP_NGAP_PDU_PR_initiatingMessage &&
+        pdu.choice.initiatingMessage->procedureCode == ASN_NGAP_ProcedureCode_id_HandoverResourceAllocation)
         return true;
 
     auto *ptr =

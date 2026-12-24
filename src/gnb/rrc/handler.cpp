@@ -73,8 +73,14 @@ void GnbRrcTask::receiveUplinkInformationTransfer(int ueId, const ASN_RRC_ULInfo
             ueId, asn::GetOctetString(*msg.criticalExtensions.choice.ulInformationTransfer->dedicatedNAS_Message));
 }
 
-void GnbRrcTask::releaseConnection(int ueId)
+void GnbRrcTask::releaseConnection(int ueId, bool ueIsAway)
 {
+    if (ueIsAway)
+    {
+        m_ueCtx.erase(ueId);
+        return;
+    }
+
     m_logger->info("Releasing RRC connection for UE[%d]", ueId);
 
     // Send RRC Release message

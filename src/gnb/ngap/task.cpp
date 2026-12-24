@@ -13,6 +13,9 @@
 #include <gnb/app/task.hpp>
 #include <gnb/sctp/task.hpp>
 
+#include <utils/constants.hpp>
+#include <utils/libc_error.hpp>
+
 namespace nr::gnb
 {
 
@@ -23,6 +26,16 @@ NgapTask::NgapTask(TaskBase *base) : m_base{base}, m_ueNgapIdCounter{}, m_downli
 
 void NgapTask::onStart()
 {
+    try
+    {
+        m_xnServer = new udp::UdpServerTask(m_base->config->gtpIp, cons::XnPort, this);
+        m_xnServer->start();
+    }
+    catch (const LibError &e)
+    {
+        m_logger->warn("No link to other gNBs. %s", e.what());
+    }
+
     for (auto &amfConfig : m_base->config->amfConfigs)
         createAmfContext(amfConfig);
     if (m_amfCtx.empty())
@@ -66,9 +79,16 @@ void NgapTask::onLoop()
             handleRadioLinkFailure(w.ueId);
             break;
         }
+        case NmGnbRrcToNgap::HANDOVER_COMPLETE: {
+            handleHandoverComplete(w.ueId);
+            break;
+        }
         }
         break;
     }
+    case NtsMessageType::UDP_SERVER_RECEIVE:
+        handleXnMessage(dynamic_cast<udp::NwUdpServerReceive &>(*msg));
+        break;
     case NtsMessageType::GNB_SCTP: {
         auto &w = dynamic_cast<NmGnbSctp &>(*msg);
         switch (w.present)
@@ -97,6 +117,11 @@ void NgapTask::onLoop()
 
 void NgapTask::onQuit()
 {
+    if (m_xnServer)
+    {
+        m_xnServer->quit();
+        delete m_xnServer;
+    }
     for (auto &i : m_ueCtx)
         delete i.second;
     for (auto &i : m_amfCtx)

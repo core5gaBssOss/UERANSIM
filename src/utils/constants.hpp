@@ -24,6 +24,7 @@ struct cons
     // Some port values
     static constexpr const uint16_t GtpPort = 2152;
     static constexpr const uint16_t RadioLinkPort = 4997;
+    static constexpr const uint16_t XnPort = 4998;
 
     // TUN interface
     static constexpr const char *TunNamePrefix = "uesimtun";

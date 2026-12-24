@@ -75,6 +75,11 @@ void NgapTask::receiveInitialContextSetup(int amfId, ASN_NGAP_InitialContextSetu
         ue->ueAmbr.ulAmbr = asn::GetUnsigned64(reqIe->UEAggregateMaximumBitRate.uEAggregateMaximumBitRateUL) / 8ull;
     }
 
+    reqIe = asn::ngap::GetProtocolIe(msg, ASN_NGAP_ProtocolIE_ID_id_UESecurityCapabilities);
+    if (reqIe)
+        ue->securityCapabilities =
+            ngap_encode::EncodeS(asn_DEF_ASN_NGAP_UESecurityCapabilities, &reqIe->UESecurityCapabilities);
+
     std::vector<ASN_NGAP_PDUSessionResourceSetupItemCxtRes *> successList;
     std::vector<ASN_NGAP_PDUSessionResourceFailedToSetupItemCxtRes *> failedList;
 
@@ -239,6 +244,7 @@ void NgapTask::receiveContextRelease(int amfId, ASN_NGAP_UEContextReleaseCommand
     // Notify RRC task
     auto w1 = std::make_unique<NmGnbNgapToRrc>(NmGnbNgapToRrc::AN_RELEASE);
     w1->ueId = ue->ctxId;
+    w1->ueIsAway = ue->handover.state == EHandoverState::LEFT || ue->handover.state == EHandoverState::ARRIVING;
     m_base->rrcTask->push(std::move(w1));
 
     // Notify GTP task

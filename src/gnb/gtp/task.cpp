@@ -74,6 +74,20 @@ void GtpTask::onLoop()
             handleSessionRelease(w.ueId, w.psi);
             break;
         }
+        case NmGnbNgapToGtp::UE_LEAVES: {
+            handleUeLeaves(w.ueId, std::move(w.tunnels), std::move(w.container));
+            break;
+        }
+        case NmGnbNgapToGtp::UE_ARRIVED: {
+            handleUeArrived(w.ueId);
+            break;
+        }
+        case NmGnbNgapToGtp::UPLINK_TUNNEL: {
+            auto it = m_pduSessions.find(MakeSessionResInd(w.ueId, w.psi));
+            if (it != m_pduSessions.end())
+                it->second->upTunnel = std::move(w.tunnel);
+            break;
+        }
         }
         break;
     }
@@ -88,6 +102,9 @@ void GtpTask::onLoop()
         }
         break;
     }
+    case NtsMessageType::TIMER_EXPIRED:
+        sweepHandovers();
+        break;
     case NtsMessageType::UDP_SERVER_RECEIVE:
         handleUdpReceive(dynamic_cast<udp::NwUdpServerReceive &>(*msg));
         break;
@@ -117,9 +134,14 @@ void GtpTask::handleSessionCreate(PduSessionResource *session)
     }
 
     uint64_t sessionInd = MakeSessionResInd(session->ueId, session->psi);
+    removeSession(sessionInd);
     m_pduSessions[sessionInd] = std::unique_ptr<PduSessionResource>(session);
 
     m_sessionTree.insert(sessionInd, session->downTunnel.teid);
+    if (session->awaitsUe)
+        m_arriving[sessionInd] = Arriving{false, session->forwardingTeid == 0, 0, {}, {}};
+    if (session->forwardingTeid != 0)
+        m_forwardingTeids[session->forwardingTeid] = sessionInd;
 
     updateAmbrForUe(session->ueId);
     updateAmbrForSession(sessionInd);
@@ -140,14 +162,7 @@ void GtpTask::handleSessionRelease(int ueId, int psi)
     m_rateLimiter->updateUeDownlinkLimit(ueId, 0);
 
     // And remove from PDU session table
-    if (m_pduSessions.count(sessionInd))
-    {
-        uint32_t teid = m_pduSessions[sessionInd]->downTunnel.teid;
-        m_pduSessions.erase(sessionInd);
-
-        // And remove from the tree
-        m_sessionTree.remove(sessionInd, teid);
-    }
+    removeSession(sessionInd);
 }
 
 void GtpTask::handleUeContextDelete(int ueId)
@@ -163,11 +178,7 @@ void GtpTask::handleUeContextDelete(int ueId)
         m_rateLimiter->updateUeDownlinkLimit(ueId, 0);
 
         // And remove from PDU session table
-        uint32_t teid = m_pduSessions[session]->downTunnel.teid;
-        m_pduSessions.erase(session);
-
-        // And remove from the tree
-        m_sessionTree.remove(session, teid);
+        removeSession(session);
     }
 
     // Remove all user information from rate limiter
@@ -224,6 +235,9 @@ void GtpTask::handleUdpReceive(const udp::NwUdpServerReceive &msg)
     OctetView buffer{msg.packet};
     auto gtp = gtp::DecodeGtpMessage(buffer);
 
+    if (handleHandoverPacket(gtp->teid, gtp->msgType, msg, gtp->payload))
+        return;
+
     switch (gtp->msgType)
     {
     case gtp::GtpMessage::MT_G_PDU: {
@@ -234,16 +248,11 @@ void GtpTask::handleUdpReceive(const udp::NwUdpServerReceive &msg)
             return;
         }
 
-        if (m_rateLimiter->allowDownlinkPacket(sessionInd, gtp->payload.length()))
-        {
-            auto w = std::make_unique<NmGnbGtpToRls>(NmGnbGtpToRls::DATA_PDU_DELIVERY);
-            w->ueId = GetUeId(sessionInd);
-            w->psi = GetPsi(sessionInd);
-            w->pdu = std::move(gtp->payload);
-            m_base->rlsTask->push(std::move(w));
-        }
+        deliverDownlink(sessionInd, std::move(gtp->payload));
         return;
     }
+    case gtp::GtpMessage::MT_END_MARKER:
+        return;
     case gtp::GtpMessage::MT_ECHO_REQUEST: {
         gtp::GtpMessage gtpResponse{};
         gtpResponse.msgType = gtp::GtpMessage::MT_ECHO_RESPONSE;

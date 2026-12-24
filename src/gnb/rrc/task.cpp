@@ -63,7 +63,15 @@ void GnbRrcTask::onLoop()
             break;
         }
         case NmGnbNgapToRrc::AN_RELEASE: {
-            releaseConnection(w.ueId);
+            releaseConnection(w.ueId, w.ueIsAway);
+            break;
+        }
+        case NmGnbNgapToRrc::HANDOVER_EXPECT: {
+            handleHandoverExpect(w.ueId);
+            break;
+        }
+        case NmGnbNgapToRrc::HANDOVER_COMMAND: {
+            handleHandoverCommand(w.ueId, w.pdu);
             break;
         }
         case NmGnbNgapToRrc::PAGING:

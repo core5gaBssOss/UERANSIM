@@ -93,6 +93,11 @@ void SetInitOptions(int sd, int maxRxStreams, int maxTxStreams, int maxAttempts,
 
     if (setsockopt(sd, IPPROTO_SCTP, SCTP_INITMSG, &init, (socklen_t)sizeof(struct sctp_initmsg)) < 0)
         ThrowError("SCTP SCTP_INITMSG option failed");
+
+    // Without it a small message waits for the acknowledgement of the one before, up to 200 ms.
+    int noDelay = 1;
+    if (setsockopt(sd, IPPROTO_SCTP, SCTP_NODELAY, &noDelay, (socklen_t)sizeof(noDelay)) < 0)
+        ThrowError("SCTP SCTP_NODELAY option failed");
 }
 
 void SetEventOptions(int sd)

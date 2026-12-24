@@ -154,6 +154,22 @@ void GnbCmdHandler::handleCmdImpl(NmGnbCliCommand &msg)
         }
         break;
     }
+    case app::GnbCliCommand::HANDOVER: {
+        const auto error = m_base->ngapTask->startHandover(*msg.cmd);
+        if (error.empty())
+            sendResult(msg.address, "Handover started");
+        else
+            sendError(msg.address, error);
+        break;
+    }
+    case app::GnbCliCommand::HANDOVER_CANCEL: {
+        const auto error = m_base->ngapTask->cancelHandover(msg.cmd->ueId);
+        if (error.empty())
+            sendResult(msg.address, "Handover cancelled");
+        else
+            sendError(msg.address, error);
+        break;
+    }
     }
 }
 

@@ -168,14 +168,22 @@ struct NmGnbNgapToRrc : NtsMessage
         NAS_DELIVERY,
         AN_RELEASE,
         PAGING,
+        HANDOVER_EXPECT,
+        HANDOVER_COMMAND,
     } present;
 
     // NAS_DELIVERY
     // AN_RELEASE
+    // HANDOVER_EXPECT
+    // HANDOVER_COMMAND
     int ueId{};
 
     // NAS_DELIVERY
+    // HANDOVER_COMMAND
     OctetString pdu{};
+
+    // AN_RELEASE: the UE is not in this cell, nothing is sent to it
+    bool ueIsAway{};
 
     // PAGING
     asn::Unique<ASN_NGAP_FiveG_S_TMSI> uePagingTmsi{};
@@ -192,9 +200,11 @@ struct NmGnbRrcToNgap : NtsMessage
     {
         INITIAL_NAS_DELIVERY,
         UPLINK_NAS_DELIVERY,
-        RADIO_LINK_FAILURE
+        RADIO_LINK_FAILURE,
+        HANDOVER_COMPLETE
     } present;
 
+    // HANDOVER_COMPLETE
     // INITIAL_NAS_DELIVERY
     // UPLINK_NAS_DELIVERY
     // RADIO_LINK_FAILURE
@@ -221,7 +231,17 @@ struct NmGnbNgapToGtp : NtsMessage
         UE_CONTEXT_RELEASE,
         SESSION_CREATE,
         SESSION_RELEASE,
+        UE_LEAVES,
+        UE_ARRIVED,
+        UPLINK_TUNNEL,
     } present;
+
+    // UE_LEAVES: the tunnel to forward to, by PDU session, and the target's RRC container
+    std::map<int, GtpTunnel> tunnels{};
+    OctetString container{};
+
+    // UPLINK_TUNNEL
+    GtpTunnel tunnel{};
 
     // UE_CONTEXT_UPDATE
     std::unique_ptr<GtpUeContextUpdate> update{};
@@ -231,9 +251,13 @@ struct NmGnbNgapToGtp : NtsMessage
 
     // UE_CONTEXT_RELEASE
     // SESSION_RELEASE
+    // UE_LEAVES
+    // UE_ARRIVED
+    // UPLINK_TUNNEL
     int ueId{};
 
     // SESSION_RELEASE
+    // UPLINK_TUNNEL
     int psi{};
 
     explicit NmGnbNgapToGtp(PR present) : NtsMessage(NtsMessageType::GNB_NGAP_TO_GTP), present(present)
