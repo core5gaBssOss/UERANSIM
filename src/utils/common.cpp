@@ -292,6 +292,15 @@ std::string utils::OctetStringToIp(const OctetString &address)
         sprintf(buffer, "%d.%d.%d.%d", address.getI(0), address.getI(1), address.getI(2), address.getI(3));
         return std::string{buffer};
     }
+    // TS 24.501 9.11.4.10: the interface identifier of the IPv6 link-local address, for a dual-stack
+    // session with the IPv4 address after it.
+    if (address.length() == 8 || address.length() == 12)
+    {
+        char buffer[48] = {0};
+        sprintf(buffer, "fe80::%x:%x:%x:%x", address.get2I(0), address.get2I(2), address.get2I(4), address.get2I(6));
+        std::string linkLocal{buffer};
+        return address.length() == 8 ? linkLocal : OctetStringToIp(address.subCopy(8)) + "," + linkLocal;
+    }
     return address.toHexString();
 }
 

@@ -16,7 +16,7 @@ namespace nr::ue::tun
 {
 
 int AllocateTun(const char *ifPrefix, char **allocatedName, const char *nsName, bool useNamespace);
-void ConfigureTun(const char *tunName, const char *ipAddr, const char *netmask, int mtu, const char *nsName,
+void ConfigureTun(const char *tunName, const char *ipAddr, const char *linkLocal, const char *netmask, int mtu, const char *nsName,
 				  bool useNamespace, bool configureRoute);
 void CleanupTun(const char *tunName, const char *nsName, bool useNamespace);
 
