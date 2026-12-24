@@ -70,6 +70,11 @@ void UeRrcTask::receiveSib1(int cellId, const ASN_RRC_SIB1 &msg)
     desc.sib1.hasSib1 = true;
 
     updateAvailablePlmns();
+
+    // The search that the cell's signal started may have come before its system information. Search again now, and not
+    // at the next period, so that phones that hear a cell at the same time also use it at the same time.
+    if (desc.mib.hasMib && m_state == ERrcState::RRC_IDLE && m_base->shCtx.currentCell.get().cellId == 0)
+        triggerCycle();
 }
 
 } // namespace nr::ue
