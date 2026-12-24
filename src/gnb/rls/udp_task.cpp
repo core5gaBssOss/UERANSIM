@@ -104,6 +104,7 @@ void RlsUdpTask::receiveRlsPdu(const InetAddress &addr, std::unique_ptr<rls::Rls
             return;
         }
 
+        std::unique_lock lock(m_ueMapMutex);
         if (m_stiToUe.count(msg->sti))
         {
             int ueId = m_stiToUe[msg->sti];
@@ -130,6 +131,8 @@ void RlsUdpTask::receiveRlsPdu(const InetAddress &addr, std::unique_ptr<rls::Rls
             w->ueId = ueId;
             m_ctlTask->push(std::move(w));
         }
+
+        lock.unlock();
 
         rls::RlsHeartBeatAck ack{m_sti};
         ack.dbm = dbm;
@@ -163,6 +166,7 @@ void RlsUdpTask::heartbeatCycle(int64_t time)
     std::set<int> lostUeId{};
     std::set<uint64_t> lostSti{};
 
+    std::unique_lock lock(m_ueMapMutex);
     for (auto &item : m_ueMap)
     {
         if (time - item.second.lastSeen > HEARTBEAT_THRESHOLD)
@@ -180,6 +184,7 @@ void RlsUdpTask::heartbeatCycle(int64_t time)
 
     for (int ueId : lostUeId)
         m_ueMap.erase(ueId);
+    lock.unlock();
 
     for (int ueId : lostUeId)
     {
@@ -196,20 +201,23 @@ void RlsUdpTask::initialize(NtsTask *ctlTask)
 
 void RlsUdpTask::send(int ueId, const rls::RlsMessage &msg)
 {
-    if (ueId == 0)
+    // Called from the control task's thread, while this task's thread adds and removes UEs.
+    std::vector<InetAddress> addresses;
     {
-        for (auto &ue : m_ueMap)
-            send(ue.first, msg);
-        return;
+        std::lock_guard lock(m_ueMapMutex);
+        if (ueId == 0)
+        {
+            for (auto &ue : m_ueMap)
+                addresses.push_back(ue.second.address);
+        }
+        else if (auto ue = m_ueMap.find(ueId); ue != m_ueMap.end())
+        {
+            addresses.push_back(ue->second.address);
+        }
     }
 
-    if (!m_ueMap.count(ueId))
-    {
-        // ignore the message
-        return;
-    }
-
-    sendRlsPdu(m_ueMap[ueId].address, msg);
+    for (auto &address : addresses)
+        sendRlsPdu(address, msg);
 }
 
 } // namespace nr::gnb
