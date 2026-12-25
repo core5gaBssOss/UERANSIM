@@ -112,10 +112,12 @@ class NasMm
   private: /* Transport */
     void receiveDlNasTransport(const nas::DlNasTransport &msg);
     EProcRc deliverUlTransport(const nas::UlNasTransport &msg, ENasTransportHint hint);
+    void sendSms(OctetString &&cpMessage);
 
   private: /* Registration */
     EProcRc sendInitialRegistration(EInitialRegCause regCause);
     EProcRc sendMobilityRegistration(ERegUpdateCause updateCause);
+    nas::ESmsRequested smsRequested() const;
     void receiveRegistrationAccept(const nas::RegistrationAccept &msg);
     void receiveInitialRegistrationAccept(const nas::RegistrationAccept &msg);
     void receiveMobilityRegistrationAccept(const nas::RegistrationAccept &msg);

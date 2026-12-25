@@ -31,6 +31,7 @@
 namespace nr::ue
 {
 
+class SmsLink;
 class UeAppTask;
 class NasTask;
 class UeRrcTask;
@@ -114,6 +115,7 @@ struct UeConfig
     std::optional<std::string> tunNetmask{};
     bool useNamespace{false};
     std::optional<std::string> nsNamePrefix{};
+    std::optional<std::string> smsSocket{};
 
     struct
     {
@@ -214,6 +216,8 @@ struct TaskBase
     NasTask *nasTask{};
     UeRrcTask *rrcTask{};
     UeRlsTask *rlsTask{};
+
+    SmsLink *smsLink{};
 };
 
 struct RrcTimers
@@ -628,6 +632,8 @@ enum class ENasTransportHint
     PDU_SESSION_ESTABLISHMENT_REQUEST,
     PDU_SESSION_ESTABLISHMENT_ACCEPT,
     PDU_SESSION_ESTABLISHMENT_REJECT,
+
+    SMS,
 
     PDU_SESSION_AUTHENTICATION_COMMAND,
     PDU_SESSION_AUTHENTICATION_COMPLETE,

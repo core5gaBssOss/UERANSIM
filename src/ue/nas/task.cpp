@@ -33,12 +33,25 @@ void NasTask::onStart()
     sm->onStart(mm);
     mm->onStart(sm, usim);
 
+    if (base->config->smsSocket)
+    {
+        smsLink = std::make_unique<SmsLink>(*base->config->smsSocket, [this](OctetString &&data) {
+            auto m = std::make_unique<NmUeAppToNas>(NmUeAppToNas::UPLINK_SMS);
+            m->data = std::move(data);
+            push(std::move(m));
+        });
+        base->smsLink = smsLink.get();
+    }
+
     setTimer(NTS_TIMER_ID_NAS_TIMER_CYCLE, NTS_TIMER_INTERVAL_NAS_TIMER_CYCLE);
     setTimer(NTS_TIMER_ID_MM_CYCLE, NTS_TIMER_INTERVAL_MM_CYCLE);
 }
 
 NasTask::~NasTask()
 {
+    base->smsLink = nullptr;
+    smsLink.reset();
+
     // Not in onQuit(): the other tasks of the UE quit after this one, and until then the app task can still read a PDU
     // session that NasSm handed it.
     delete mm;
@@ -91,6 +104,10 @@ void NasTask::onLoop()
         {
         case NmUeAppToNas::UPLINK_DATA_DELIVERY: {
             sm->handleUplinkDataRequest(w.psi, std::move(w.data));
+            break;
+        }
+        case NmUeAppToNas::UPLINK_SMS: {
+            mm->sendSms(std::move(w.data));
             break;
         }
         default:

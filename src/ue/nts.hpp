@@ -214,10 +214,14 @@ struct NmUeAppToNas : NtsMessage
     enum PR
     {
         UPLINK_DATA_DELIVERY,
+        UPLINK_SMS,
     } present;
 
     // UPLINK_DATA_DELIVERY
     int psi{};
+
+    // UPLINK_DATA_DELIVERY
+    // UPLINK_SMS
     OctetString data;
 
     explicit NmUeAppToNas(PR present) : NtsMessage(NtsMessageType::UE_APP_TO_NAS), present(present)

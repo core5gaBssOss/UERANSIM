@@ -97,7 +97,7 @@ EProcRc NasMm::sendInitialRegistration(EInitialRegCause regCause)
         request->requestedNSSAI = nas::utils::NssaiFrom(requestedNssai);
     request->ueSecurityCapability = createSecurityCapabilityIe();
     request->updateType =
-        nas::IE5gsUpdateType(nas::ESmsRequested::NOT_SUPPORTED, nas::ENgRanRadioCapabilityUpdate::NOT_NEEDED);
+        nas::IE5gsUpdateType(smsRequested(), nas::ENgRanRadioCapabilityUpdate::NOT_NEEDED);
 
     // Assign ngKSI
     if (m_usim->m_currentNsCtx)
@@ -197,7 +197,7 @@ EProcRc NasMm::sendMobilityRegistration(ERegUpdateCause updateCause)
 
     // Assign update type
     request->updateType = nas::IE5gsUpdateType{};
-    request->updateType->smsRequested = nas::ESmsRequested::NOT_SUPPORTED;
+    request->updateType->smsRequested = smsRequested();
     request->updateType->ngRanRcu = updateCause == ERegUpdateCause::RADIO_CAP_CHANGE
                                         ? nas::ENgRanRadioCapabilityUpdate::NEEDED
                                         : nas::ENgRanRadioCapabilityUpdate::NOT_NEEDED;
@@ -264,6 +264,11 @@ EProcRc NasMm::sendMobilityRegistration(ERegUpdateCause updateCause)
     return EProcRc::OK;
 }
 
+nas::ESmsRequested NasMm::smsRequested() const
+{
+    return m_base->config->smsSocket ? nas::ESmsRequested::SUPPORTED : nas::ESmsRequested::NOT_SUPPORTED;
+}
+
 void NasMm::receiveRegistrationAccept(const nas::RegistrationAccept &msg)
 {
     if (m_mmState != EMmState::MM_REGISTERED_INITIATED)
@@ -288,6 +293,12 @@ void NasMm::receiveRegistrationAccept(const nas::RegistrationAccept &msg)
         receiveInitialRegistrationAccept(msg);
     else
         receiveMobilityRegistrationAccept(msg);
+
+    if (m_base->config->smsSocket)
+        m_logger->info("SMS over NAS is%s allowed", msg.registrationResult.smsOverNasAllowed ==
+                                                            nas::ESmsOverNasTransportAllowed::ALLOWED
+                                                        ? ""
+                                                        : " not");
 
     // The RAND and RES* values stored in the ME shall be deleted and timer T3516, if running, shall be stopped
     m_usim->m_rand = {};

@@ -187,6 +187,8 @@ static nr::ue::UeConfig *ReadConfigYaml()
         result->tunNetmask = yaml::GetString(config, "tunNetmask", 9, 15);
     if (yaml::HasField(config, "useNamespace"))
         result->useNamespace = yaml::GetBool(config, "useNamespace");
+    if (yaml::HasField(config, "smsSocket"))
+        result->smsSocket = yaml::GetString(config, "smsSocket");
     if (yaml::HasField(config, "nsNamePrefix"))
         result->nsNamePrefix = yaml::GetString(config, "nsNamePrefix", 1, 64);
 
@@ -389,6 +391,7 @@ static nr::ue::UeConfig *GetConfigByUe(int ueIndex)
     c->tunName = g_refConfig->tunName;
     c->tunNetmask = g_refConfig->tunNetmask;
     c->useNamespace = g_refConfig->useNamespace;
+    c->smsSocket = g_refConfig->smsSocket;
     c->nsNamePrefix = g_refConfig->nsNamePrefix;
     c->hplmn = g_refConfig->hplmn;
     c->configuredNssai = g_refConfig->configuredNssai;

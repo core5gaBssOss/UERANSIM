@@ -13,6 +13,7 @@
 #include <lib/nas/nas.hpp>
 #include <ue/nas/mm/mm.hpp>
 #include <ue/nas/sm/sm.hpp>
+#include <ue/nas/sms_link.hpp>
 #include <ue/nts.hpp>
 #include <ue/types.hpp>
 #include <utils/nts.hpp>
@@ -30,6 +31,7 @@ class NasTask : public NtsTask
     NasMm *mm;
     NasSm *sm;
     Usim *usim;
+    std::unique_ptr<SmsLink> smsLink;
 
     friend class UeCmdHandler;
 

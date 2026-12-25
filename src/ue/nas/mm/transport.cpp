@@ -11,6 +11,7 @@
 #include <lib/nas/utils.hpp>
 #include <ue/nas/enc.hpp>
 #include <ue/nas/sm/sm.hpp>
+#include <ue/nas/sms_link.hpp>
 #include <ue/rrc/task.hpp>
 
 #include <asn/rrc/ASN_RRC_EstablishmentCause.h>
@@ -38,6 +39,12 @@ static bool IsUplinkSmMessage(nas::EMessageType type)
 void NasMm::receiveDlNasTransport(const nas::DlNasTransport &msg)
 {
     m_timers->t3346.stop();
+
+    if (msg.payloadContainerType.payloadContainerType == nas::EPayloadContainerType::SMS && m_base->smsLink)
+    {
+        m_base->smsLink->deliver(msg.payloadContainer.data);
+        return;
+    }
 
     if (msg.payloadContainerType.payloadContainerType != nas::EPayloadContainerType::N1_SM_INFORMATION)
     {
@@ -127,6 +134,20 @@ void NasMm::receiveDlNasTransport(const nas::DlNasTransport &msg)
     {
         m_sm->receiveSmMessage(smMessage);
     }
+}
+
+void NasMm::sendSms(OctetString &&cpMessage)
+{
+    if (m_rmState != ERmState::RM_REGISTERED || m_cmState != ECmState::CM_CONNECTED)
+    {
+        m_logger->err("SMS not sent, the UE is not registered or has no NAS connection");
+        return;
+    }
+    // TS 24.501 5.4.5.2.2 c)
+    nas::UlNasTransport msg{};
+    msg.payloadContainerType.payloadContainerType = nas::EPayloadContainerType::SMS;
+    msg.payloadContainer.data = std::move(cpMessage);
+    deliverUlTransport(msg, ENasTransportHint::SMS);
 }
 
 EProcRc NasMm::deliverUlTransport(const nas::UlNasTransport &msg, ENasTransportHint hint)
